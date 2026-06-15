@@ -137,9 +137,10 @@ def list_recent(limit: int = 10) -> list[dict]:
     """List recent tickets, newest first."""
     _ensure_dir()
     tickets = []
-    for f in sorted(TICKETS_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+    for f in TICKETS_DIR.glob("*.json"):
         with open(f) as fh:
             tickets.append(json.load(fh))
+    tickets.sort(key=lambda t: t.get("id", 0), reverse=True)
     return tickets[:limit]
 
 

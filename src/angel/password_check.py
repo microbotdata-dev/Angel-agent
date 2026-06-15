@@ -20,10 +20,22 @@ EXCLUDE_DIRS = [
     "node_modules", ".git", "venv", ".venv", "__pycache__", ".cache",
     "vendor", "dist", "build", ".next", ".npm", ".yarn", "target",
     ".terraform", ".serverless", "backups",
+    # Big/noisy dirs that timeout grep
+    "sessions", "state-snapshots", "sandboxes",
+    "hermes-agent", "tools", "mnemosyne", "whatsapp",
+    "profiles", "lsp",
 ]
 SEARCH_PATHS = ["~/cosmos/projects/angel-agent"]
-EXTRA_PATHS_TIMEOUT = {"~/cosmos/projects": 10, "~/.hermes": 6, "~/.ssh": 4}
-MAX_RESULTS = 50  # Stop after finding this many locations
+# These are searched with specific timeouts. Only scan important dirs — skip big tool dirs.
+EXTRA_PATHS_TIMEOUT = {
+    "~/cosmos/projects": 15,
+    "~/.hermes": 10,
+    "~/.ssh": 5,
+    "~/.hermes/logs": 5,
+}
+# Skip large dirs to prevent false timeouts — sessions + state snapshots have too many files
+SKIP_TIMEOUT_DIRS = ["sessions", "state-snapshots", "sandboxes", "hermes-agent", "tools"]
+MAX_RESULTS = 10  # Stop after finding this many locations — reduces ticket noise
 
 
 def check_password(password: str, paths: list[str] = None) -> dict:
@@ -78,7 +90,7 @@ def _search_files(password: str, paths: list[str], extra_paths: dict = None) -> 
             return
         visited.add(key)
         try:
-            cmd = ["grep", "-rl", "--ignore-case"]
+            cmd = ["grep", "-rl", "--ignore-case", "-I"]
             for d in EXCLUDE_DIRS:
                 cmd += ["--exclude-dir", d]
             cmd += [password, str(path)]

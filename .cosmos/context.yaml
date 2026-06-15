@@ -1,0 +1,17 @@
+proiect:
+  name: "Angel Agent — Monitorizare Securitate"
+  status: activ
+  stack: Python + MCP (Hexstrike :8888) + Garak + Cron
+
+  agents:
+    - name: Angel Guardian
+      emoji: "🔒"
+      role: "Security Guardian"
+      last_active: 2026-06-02
+      deliverables: "scanări, alerte, audit-uri"
+
+  preferences:
+    scan_credentiale: "zilnic 6:30"
+    scan_garak: "Luni 8:00"
+    alert_batching: "BUG cunoscut — trimite 1 mesaj per leak, de grupat"
+    vault: "KeePass ~/cosmos/keepass/cosmos.kdbx (key-file-only)"

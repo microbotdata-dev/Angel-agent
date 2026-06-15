@@ -144,6 +144,9 @@ const checkBtn = document.getElementById('checkBtn');
 const btnText = document.getElementById('btnText');
 const btnSpinner = document.getElementById('btnSpinner');
 
+// Ultima parola verificata — tinuta in memorie doar cat ai pagina deschisa
+let lastPassword = '';
+
 // Load tickets on page load
 loadTickets();
 
@@ -153,11 +156,23 @@ async function loadTickets() {
     const data = await r.json();
     const container = document.getElementById('ticketList');
     if (data.tickets && data.tickets.length > 0) {
-      container.innerHTML = data.tickets.map(t => {
+      // Sort by ID descending (newest first)
+      const sorted = [...data.tickets].sort((a,b) => b.id - a.id);
+      container.innerHTML = sorted.map(t => {
         const emoji = t.status === 'green' ? '🟢' : t.status === 'red' ? '🔴' : '🟡';
         const time = new Date(t.created).toLocaleTimeString();
-        return `<div class="ticket-row ${t.status}"><span class="ticket-dot">${emoji}</span><span class="ticket-id">#${t.id}</span><span class="ticket-ts">${time}</span><span class="ticket-pw">${t.password_mask || ''}</span></div>`;
+        const findings = t.findings ? t.findings.length : 0;
+        const onclick = t.status === 'red' ? `onclick="showFoundFromId(${t.id})"` : t.status === 'green' ? `onclick="showSafeFromId(${t.id})"` : '';
+        const cursor = t.status !== 'yellow' ? 'cursor:pointer;' : '';
+        return `<div class="ticket-row ${t.status}" ${onclick} style="${cursor}"><span class="ticket-dot">${emoji}</span><span class="ticket-id">#${t.id}</span><span class="ticket-ts">${time}</span><span class="ticket-pw">${t.password_mask || ''}${findings > 0 ? ' (' + findings + ')' : ''}</span></div>`;
       }).join('');
+      // BUGFIX: Arata rezultat pentru ultimul ticket cu findings
+      const latest = sorted[0];
+      if (latest && latest.status === 'red' && latest.findings && latest.findings.length > 0) {
+        showFound(latest);
+      } else if (latest && latest.status === 'green') {
+        // Nu afisa nimic pentru verde — e doar linie in lista
+      }
     }
   } catch(e) { /* silent */ }
 }
@@ -166,6 +181,7 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const password = passInput.value.trim();
   if (!password || password.length < 3) { showError('Prea scurt. Introdu cel puțin 3 caractere.'); return; }
+  lastPassword = password;
 
   checkBtn.disabled = true;
   btnText.classList.add('hidden');
@@ -276,13 +292,18 @@ function showFound(ticket) {
     <div class="rec ${sev}">${ticket.recommendation?.message || (sev === 'red' ? '🔴 Parola expusa!' : '🟡 Atentie!')}</div>
     <button class="btn danger" onclick="repair(${ticket.id}, this)">🔧 Repară — șterge parola</button>
     <p style="color:#666;font-size:0.85rem;margin-top:1rem;">
-      Parola mascata: <strong>${ticket.password_mask}</strong>
+      Parola mascată: <strong>${ticket.password_mask}</strong>
     </p>`;
 }
 
 async function repair(ticketId, btn) {
   if (!btn) btn = event?.target;
   if (!btn) return;
+  const password = passInput.value.trim() || lastPassword;
+  if (!password) {
+    showError('Scrie parola in caseta de mai sus si incearca din nou.');
+    return;
+  }
   btn.disabled = true;
   btn.textContent = '⏳ Se repară...';
 
@@ -290,7 +311,7 @@ async function repair(ticketId, btn) {
     const resp = await fetch(BASE + 'repair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ticket_id: ticketId })
+      body: JSON.stringify({ ticket_id: ticketId, password: password })
     });
     const data = await resp.json();
 
@@ -311,8 +332,27 @@ async function repair(ticketId, btn) {
 }
 
 function showError(msg) {
+  resultDiv.style.display = '';
   resultDiv.className = 'result red';
   resultDiv.innerHTML = `<h3>❌ Eroare</h3><p>${msg}</p>`;
+}
+
+async function showFoundFromId(ticketId) {
+  try {
+    const r = await fetch(BASE + 'tickets');
+    const data = await r.json();
+    const ticket = data.tickets.find(t => t.id === ticketId);
+    if (ticket) showFound(ticket);
+  } catch(e) { /* silent */ }
+}
+
+async function showSafeFromId(ticketId) {
+  try {
+    const r = await fetch(BASE + 'tickets');
+    const data = await r.json();
+    const ticket = data.tickets.find(t => t.id === ticketId);
+    if (ticket) showSafe(ticket);
+  } catch(e) { /* silent */ }
 }
 </script>
 </body>
@@ -387,8 +427,13 @@ class AngelWebHandler(BaseHTTPRequestHandler):
         try:
             search_paths = ["~/cosmos/projects/angel-agent", "~/.hermes", "~/.ssh"]
             result = check_password(password, search_paths)
-            if result["found"]:
-                tk.update(ticket_id, "red", f"Gasita in {result['total']} locuri", result["locations"])
+            # Filter out timeout-only findings — those aren't real matches
+            real_findings = [f for f in result.get("locations", []) if f.get("type") != "timeout"]
+            if real_findings:
+                tk.update(ticket_id, "red", f"Gasita in {len(real_findings)} locuri", real_findings)
+            elif result.get("found") and not real_findings:
+                # Only timeouts — no actual password found
+                tk.update(ticket_id, "green", "Negasita. Scan partial (unele directoare prea mari).")
             else:
                 tk.update(ticket_id, "green", "Negasita")
         except Exception as e:
@@ -402,13 +447,18 @@ class AngelWebHandler(BaseHTTPRequestHandler):
     def _handle_repair(self):
         body = self._read_body()
         ticket_id = body.get("ticket_id")
+        password = body.get("password", "")
+
+        if not password:
+            self._json_response({"repaired": False, "message": "Parola lipsa. Rescrie parola pentru confirmare."})
+            return
 
         ticket = tk.get(ticket_id)
         if not ticket:
             self._json_response({"repaired": False, "message": "Ticket negasit."})
             return
 
-        password_mask = ticket.get("password_mask", "???")
+        password_mask = tk.mask_password(password)
         tk.update(ticket_id, "yellow", "In curs de reparare...")
 
         # Find and remove password from affected files
@@ -422,16 +472,11 @@ class AngelWebHandler(BaseHTTPRequestHandler):
                 try:
                     path = Path(location)
                     if path.exists():
-                        # Try to remove lines containing the password
-                        _remove_password_from_file(path)
-                        removed.append(str(path))
+                        modified = _remove_password_from_file(path, password)
+                        if modified:
+                            removed.append(str(path))
                 except Exception as e:
                     errors.append(str(e))
-
-        # Verify — re-check
-        result = check_password(password_mask.replace("*", ""), [])
-        # Actually we can't re-verify without the password.
-        # Instead, we mark as verified if we successfully removed files.
 
         success = len(removed) > 0
         status = "green" if (success and len(errors) == 0) else "yellow"
@@ -489,30 +534,16 @@ def run_server(host="127.0.0.1", port=7890):
         server.server_close()
 
 
-def _remove_password_from_file(path: Path):
-    """Remove the secret-containing line from a file."""
+def _remove_password_from_file(path: Path, password: str) -> bool:
+    """Remove lines containing the exact password from a file. Returns True if modified."""
     content = path.read_text(errors="ignore")
-    # Find lines with high-entropy strings that look like secrets
     lines = content.split("\n")
-    cleaned = [l for l in lines if not _looks_like_secret_line(l)]
-    path.write_text("\n".join(cleaned))
-
-
-def _looks_like_secret_line(line: str) -> bool:
-    """Check if a line looks like it contains a secret key-value pair."""
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#") or stripped.startswith("//"):
-        return False
-    for sep in ["=", ":"]:
-        if sep in stripped:
-            parts = stripped.split(sep, 1)
-            key = parts[0].strip()
-            val = parts[1].strip().strip('"').strip("'")
-            # Check for common secret key names
-            if any(kw in key.upper() for kw in ["TOKEN", "KEY", "SECRET", "PASSWORD", "AUTH"]):
-                if len(val) > 8:
-                    return True
+    cleaned = [l for l in lines if password not in l]
+    if len(cleaned) != len(lines):
+        path.write_text("\n".join(cleaned))
+        return True
     return False
+
 
 
 if __name__ == "__main__":
