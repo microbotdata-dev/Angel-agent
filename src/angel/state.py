@@ -60,7 +60,6 @@ class AngelState:
         self.data["findings_history"] = value
 
     def save(self):
-        self.data["total_checks"] += 1
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "w") as f:
             json.dump(self.data, f, indent=2, default=str)

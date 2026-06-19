@@ -13,6 +13,9 @@ notifications:
     webhook_url: ""  # Your Discord webhook URL
     alert_channel: "#angel-alerts"
     report_channel: "#angel-report"
+  telegram:  # optional
+    bot_token: ""  # Your Telegram bot token
+    chat_id: ""   # Your Telegram chat ID
   sms:  # optional
     enabled: false
     provider: "twilio"
@@ -98,3 +101,27 @@ monitors:
       - "~/.ssh/authorized_keys"
       - "~/.env"
       - "/etc/hosts"
+
+  deep:
+    enabled: true
+    shell_history: true
+    logs:
+      enabled: true
+      paths:
+        - "~/.angel"
+    env_check: true
+
+  yara_scanner:
+    enabled: true
+    rules_dir: "~/.angel/yara_rules/"
+    scan_paths:
+      - "~"
+      - "~/cosmos/projects"
+    max_findings: 50
+    timeout_per_path: 10
+    exclude_dirs:
+      - "node_modules"
+      - ".git"
+      - "venv"
+      - "__pycache__"
+      - "sessions"

@@ -109,18 +109,20 @@ class LearningEngine:
 
     def learn_normal_process(self, name: str):
         """Add a process to known-good list after seeing it repeatedly."""
-        self.rules["known_processes"].append({
-            "name": name,
-            "first_seen": datetime.now(timezone.utc).isoformat(),
-        })
+        if not self.is_process_known(name):
+            self.rules["known_processes"].append({
+                "name": name,
+                "first_seen": datetime.now(timezone.utc).isoformat(),
+            })
 
     def learn_normal_port(self, port: int, process: str):
         """Add a port to known-good list."""
-        self.rules["known_ports"].append({
-            "port": port,
-            "process": process,
-            "first_seen": datetime.now(timezone.utc).isoformat(),
-        })
+        if not self.is_port_known(port):
+            self.rules["known_ports"].append({
+                "port": port,
+                "process": process,
+                "first_seen": datetime.now(timezone.utc).isoformat(),
+            })
 
     def is_process_known(self, name: str) -> bool:
         """Check if we've learned this process as normal."""

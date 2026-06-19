@@ -23,6 +23,7 @@ from typing import Optional
 from .state import AngelState
 from .learning import LearningEngine
 from .notifier import Notifier
+from .monitors import MONITORS
 
 log = logging.getLogger("angel")
 
@@ -55,18 +56,15 @@ class AngelAgent:
     def _load_config(self, path: str) -> dict:
         path = Path(path).expanduser()
         if not path.exists():
-            log.error(f"Config not found: {path}")
-            print(f"❌ Config not found: {path}")
-            print(f"   Copy config/config.example.yaml to {path} and edit it.")
-            sys.exit(1)
+            raise FileNotFoundError(
+                f"Config not found: {path}. "
+                f"Copy config/config.example.yaml to {path} and edit it."
+            )
         try:
             with open(path) as f:
                 return yaml.safe_load(f)
         except yaml.YAMLError as e:
-            log.error(f"Invalid YAML in config: {e}")
-            print(f"❌ Invalid YAML in config: {path}")
-            print(f"   Error: {e}")
-            sys.exit(1)
+            raise ValueError(f"Invalid YAML in config: {path}: {e}")
 
     def run_once(self) -> list[dict]:
         """Run one full check cycle. Returns list of findings."""
@@ -75,50 +73,12 @@ class AngelAgent:
 
         log.info("🔍 Angel check cycle starting...")
 
-        # --- 1. Secret Scanner ---
-        if monitors_cfg.get("secrets", {}).get("enabled", False):
-            from .monitors.secrets import scan_secrets
-            result = scan_secrets(monitors_cfg["secrets"], self.learning)
-            findings.extend(result)
-
-        # --- 2. Git Secrets ---
-        if monitors_cfg.get("git_secrets", {}).get("enabled", False):
-            from .monitors.git_secrets import scan_git_secrets
-            result = scan_git_secrets(monitors_cfg["git_secrets"], self.learning)
-            findings.extend(result)
-
-        # --- 3. Credential Leaks ---
-        if monitors_cfg.get("credential_leaks", {}).get("enabled", False):
-            from .monitors.credentials import check_credential_leaks
-            result = check_credential_leaks(
-                monitors_cfg["credential_leaks"],
-                self.config.get("identities", {}),
-                self.learning,
-            )
-            findings.extend(result)
-
-        # --- 4. Port Scanner ---
-        if monitors_cfg.get("ports", {}).get("enabled", False):
-            from .monitors.ports import scan_ports
-            result = scan_ports(monitors_cfg["ports"], self.learning)
-            findings.extend(result)
-
-        # --- 5. Process Monitor ---
-        if monitors_cfg.get("processes", {}).get("enabled", False):
-            from .monitors.processes import check_processes
-            result = check_processes(monitors_cfg["processes"], self.learning)
-            findings.extend(result)
-
-        # --- 6. File Integrity ---
-        if monitors_cfg.get("file_integrity", {}).get("enabled", False):
-            from .monitors.file_integrity import check_integrity
-            result = check_integrity(monitors_cfg["file_integrity"], self.state, self.learning)
-            findings.extend(result)
-
-        # --- 7. Deep Scan (shell history, logs, env) ---
-        if monitors_cfg.get("deep", {}).get("enabled", False):
-            from .monitors.deep import scan_deep
-            result = scan_deep(monitors_cfg["deep"], self.learning)
+        # Iterate monitor registry — skip disabled monitors
+        for name, monitor in MONITORS.items():
+            monitor_cfg = monitors_cfg.get(name, {})
+            if not monitor_cfg.get("enabled", False):
+                continue
+            result = monitor.run(monitor_cfg, self.config, self.state, self.learning)
             findings.extend(result)
 
         # Apply learning — filter out known false positives
@@ -133,6 +93,7 @@ class AngelAgent:
         })
         if len(self.state.findings_history) > 1000:
             self.state.findings_history = self.state.findings_history[-1000:]
+        self.state.data["total_checks"] += 1
         self.state.save()
 
         log.info(f"✅ Angel check complete — {len(findings)} finding(s)")

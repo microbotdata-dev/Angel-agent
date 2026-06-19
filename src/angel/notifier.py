@@ -16,6 +16,8 @@ class Notifier:
     def __init__(self, config: dict):
         self.config = config
         self.discord_webhook = config.get("discord", {}).get("webhook_url", "")
+        self.telegram_token = config.get("telegram", {}).get("bot_token", "")
+        self.telegram_chat_id = config.get("telegram", {}).get("chat_id", "")
 
     def send_alert(self, finding: dict):
         """Send a single finding as alert."""
@@ -32,6 +34,7 @@ class Notifier:
             message += f"💡 *{finding['action']}*"
 
         self._send_discord(message)
+        self._send_telegram(message)
 
     def send_digest(self, findings_by_severity: dict):
         """Send daily digest with all findings."""
@@ -54,6 +57,7 @@ class Notifier:
         message += "_💡 Use `angel --feedback <id> ignore` to reduce noise_"
 
         self._send_discord(message)
+        self._send_telegram(message)
 
     def _send_discord(self, message: str):
         """Send message to Discord webhook."""
@@ -76,3 +80,33 @@ class Notifier:
             log.error(f"Discord webhook error: {e.code} {e.reason}")
         except Exception as e:
             log.error(f"Discord send failed: {e}")
+
+    def _send_telegram(self, message: str):
+        """Send message to Telegram chat via Bot API."""
+        if not self.telegram_token or not self.telegram_chat_id:
+            return
+
+        # Convert markdown-style formatting to Telegram-compatible text
+        text = message.replace("**", "*").replace("_", "_")
+
+        url = f"https://api.telegram.org/bot{self.telegram_token}/sendMessage"
+        payload = json.dumps({
+            "chat_id": self.telegram_chat_id,
+            "text": text,
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": True,
+        }).encode()
+
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            log.debug("Sent to Telegram")
+        except urllib.error.HTTPError as e:
+            log.error(f"Telegram API error: {e.code} {e.reason}")
+        except Exception as e:
+            log.error(f"Telegram send failed: {e}")
